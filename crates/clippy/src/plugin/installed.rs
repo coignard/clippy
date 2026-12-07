@@ -69,6 +69,10 @@ pub(crate) trait AnyPlugin {
 
     fn refresh(&mut self, storage: &Storage);
 
+    fn snapshot(&self) -> Option<String>;
+
+    fn restore(&mut self, snapshot: &str);
+
     fn save(&mut self, storage: &Storage) -> Result<(), StorageError>;
 }
 
@@ -103,6 +107,13 @@ impl<P: Plugin> Installed<P> {
                 P::Settings::default()
             });
         Self::new(plugin.unwrap_or_default(), settings)
+    }
+
+    fn replace(&mut self, plugin: P) {
+        self.plugin = plugin;
+        if P::READS_CALENDAR {
+            self.plugin.read_agenda(&self.agenda);
+        }
     }
 
     fn action(&mut self, trigger: Trigger<'_>, now: DateTime) -> Option<P::Action> {
@@ -228,13 +239,24 @@ impl<P: Plugin> AnyPlugin for Installed<P> {
             return;
         }
         match storage.load(P::NAME) {
-            Ok(plugin) => {
-                self.plugin = plugin.unwrap_or_default();
-                if P::READS_CALENDAR {
-                    self.plugin.read_agenda(&self.agenda);
-                }
-            }
+            Ok(plugin) => self.replace(plugin.unwrap_or_default()),
             Err(error) => log::warn!("Keeping {} as it was: {error}", P::NAME),
+        }
+    }
+
+    fn snapshot(&self) -> Option<String> {
+        serde_json::to_string(&self.plugin)
+            .inspect_err(|error| log::warn!("Could not remember {} as it was: {error}", P::NAME))
+            .ok()
+    }
+
+    fn restore(&mut self, snapshot: &str) {
+        match serde_json::from_str(snapshot) {
+            Ok(plugin) => {
+                self.replace(plugin);
+                self.unsaved = true;
+            }
+            Err(error) => log::warn!("Could not bring {} back: {error}", P::NAME),
         }
     }
 

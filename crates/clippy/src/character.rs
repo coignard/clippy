@@ -277,6 +277,16 @@ impl Character {
         self.play(Animation::Congratulate);
     }
 
+    pub(crate) fn stop_celebrating(&mut self) {
+        self.queue
+            .retain(|act| act.animation != Animation::Congratulate);
+        if let State::Performing { playback, .. } = &mut self.state
+            && playback.plays(ANIMATIONS.clip(Animation::Congratulate))
+        {
+            playback.hurry();
+        }
+    }
+
     pub(crate) fn is_busy_with(&self, animation: Animation) -> bool {
         let performing = match &self.state {
             State::Performing { playback, .. } => playback.plays(ANIMATIONS.clip(animation)),
@@ -1086,6 +1096,72 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn congratulating_frame(character: &Character) -> Option<usize> {
+        let State::Performing { playback, .. } = &character.state else {
+            return None;
+        };
+        let frames = &ANIMATIONS.clip(Animation::Congratulate).frames;
+        frames
+            .iter()
+            .position(|frame| std::ptr::eq(frame, playback.frame()))
+    }
+
+    #[test]
+    fn called_off_congratulations_wind_to_the_nearer_end_without_skipping_frames() {
+        let rest = &ANIMATIONS.clip(Animation::RestPose).frames[0].images;
+        let last = ANIMATIONS.clip(Animation::Congratulate).frames.len() - 1;
+        for steps in 0..last {
+            let (mut clippy, now) = present(&Settings::default());
+            clippy.celebrate();
+            let mut now = settle(&mut clippy, now, |clippy| {
+                congratulating_frame(clippy).is_some()
+            });
+            for _ in 0..steps {
+                now = clippy.deadline().unwrap();
+                clippy.advance(now);
+            }
+            let called_off = now;
+            let mut path = vec![congratulating_frame(&clippy).unwrap()];
+            clippy.stop_celebrating();
+            while clippy.is_busy_with(Animation::Congratulate) {
+                now = clippy.deadline().unwrap();
+                clippy.advance(now);
+                if let Some(frame) = congratulating_frame(&clippy)
+                    && path.last() != Some(&frame)
+                {
+                    path.push(frame);
+                }
+            }
+            let end = *path.last().unwrap();
+            assert!(end == 0 || end == last, "after {steps} steps: {path:?}");
+            assert!(
+                path.windows(2)
+                    .all(|pair| pair[0].abs_diff(pair[1]) == 1 && (pair[1] < pair[0]) == (end == 0)),
+                "after {steps} steps: {path:?}"
+            );
+            assert_eq!(&clippy.frame().unwrap().images, rest);
+            assert!(
+                now - called_off < Duration::from_secs(1),
+                "after {steps} steps it took {:?}",
+                now - called_off
+            );
+        }
+    }
+
+    #[test]
+    fn calling_off_congratulations_still_waiting_their_turn_drops_them() {
+        let (mut clippy, now) = present(&Settings::default());
+        clippy.perform(Act {
+            animation: Animation::GetAttention,
+            length: Length::Whole,
+        });
+        clippy.advance(now);
+        clippy.celebrate();
+        clippy.stop_celebrating();
+        assert!(!clippy.is_busy_with(Animation::Congratulate));
+        assert!(clippy.is_busy_with(Animation::GetAttention));
     }
 
     #[test]

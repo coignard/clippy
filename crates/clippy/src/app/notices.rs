@@ -26,12 +26,19 @@ pub(super) struct Board {
     due: Vec<Due>,
     shown: Option<Due>,
     press: Press,
-    ticked: Option<Due>,
+    ticked: Option<Ticked>,
+}
+
+struct Ticked {
+    before: Due,
+    after: Due,
+    task: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Released {
     Checked(Due),
+    Unchecked,
     Toggled(Due, usize),
     Clicked(Due, usize),
 }
@@ -62,14 +69,15 @@ impl Board {
     }
 
     pub(super) fn celebrated(&self) -> Option<&Due> {
-        self.ticked.as_ref()
+        self.ticked.as_ref().map(|ticked| &ticked.after)
     }
 
     pub(super) fn press(&mut self, item: usize) {
-        let controls = self
-            .shown
-            .as_ref()
-            .map_or(0, |due| boxes(&due.notice) + due.notice.buttons.len());
+        let controls = match (&self.ticked, &self.shown) {
+            (Some(ticked), _) if ticked.unticks_with(item) => boxes(&ticked.after.notice),
+            (Some(_), _) | (None, None) => 0,
+            (None, Some(due)) => boxes(&due.notice) + due.notice.buttons.len(),
+        };
         self.press.begin(item, controls);
     }
 
@@ -79,6 +87,10 @@ impl Board {
 
     pub(super) fn release(&mut self, inside: bool) -> Option<Released> {
         let item = self.press.release(inside)?;
+        if let Some(ticked) = self.ticked.take_if(|ticked| ticked.unticks_with(item)) {
+            self.shown = Some(ticked.before);
+            return Some(Released::Unchecked);
+        }
         let due = self.shown.clone()?;
         if let Some(button) = item.checked_sub(boxes(&due.notice)) {
             return Some(Released::Clicked(due, button));
@@ -89,32 +101,36 @@ impl Board {
         if item == tasks.len() {
             self.tick().map(Released::Checked)
         } else if completes && due.notice.checkbox.is_some() {
-            self.finish(true).map(Released::Checked)
+            self.finish(Some(item)).map(Released::Checked)
         } else {
             Some(Released::Toggled(due, item))
         }
     }
 
     pub(super) fn tick(&mut self) -> Option<Due> {
-        self.finish(false)
+        self.finish(None)
     }
 
-    fn finish(&mut self, every_task: bool) -> Option<Due> {
+    fn finish(&mut self, task: Option<usize>) -> Option<Due> {
         let due = self.shown.take_if(|due| due.notice.checkbox.is_some())?;
         self.press = Press::default();
-        let mut ticked = due.clone();
-        if every_task {
-            for (_, done) in &mut ticked.notice.tasks {
+        let mut after = due.clone();
+        if task.is_some() {
+            for (_, done) in &mut after.notice.tasks {
                 *done = true;
             }
         }
-        self.ticked = Some(ticked);
+        self.ticked = Some(Ticked {
+            before: due.clone(),
+            after,
+            task,
+        });
         Some(due)
     }
 
     pub(super) fn update(&mut self, due: &[Due], present: bool, celebrating: bool) -> bool {
-        if !present || !celebrating {
-            self.ticked = None;
+        if (!present || !celebrating) && self.ticked.take().is_some() {
+            self.press = Press::default();
         }
         let previous = self.shown.take();
         let known = mem::replace(&mut self.due, due.to_vec());
@@ -153,7 +169,7 @@ impl Board {
 
     pub(super) fn content(&self) -> Option<Content<'_>> {
         let (due, checked) = match (&self.ticked, &self.shown) {
-            (Some(ticked), _) => (ticked, true),
+            (Some(ticked), _) => (&ticked.after, true),
             (None, shown) => (shown.as_ref()?, false),
         };
         let checkbox = due.notice.checkbox.as_deref();
@@ -164,6 +180,12 @@ impl Board {
             buttons: &due.notice.buttons,
             press: self.press,
         })
+    }
+}
+
+impl Ticked {
+    fn unticks_with(&self, item: usize) -> bool {
+        item == self.after.notice.tasks.len() || Some(item) == self.task
     }
 }
 

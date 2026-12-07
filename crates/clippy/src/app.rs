@@ -350,6 +350,10 @@ impl App {
             Event::ControlRelease { inside } => {
                 match self.notices.release(inside) {
                     Some(Released::Checked(due)) => self.check(&due, moment),
+                    Some(Released::Unchecked) => {
+                        self.plugins.uncheck();
+                        self.character.stop_celebrating();
+                    }
                     Some(Released::Toggled(due, task)) => {
                         self.plugins
                             .toggle_task(&due, task, &mut self.character, moment);

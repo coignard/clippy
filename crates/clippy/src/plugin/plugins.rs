@@ -46,6 +46,12 @@ pub(crate) struct Plugins {
     checklists: usize,
     copies: Vec<String>,
     uncovered: bool,
+    before_check: Option<Snapshot>,
+}
+
+struct Snapshot {
+    plugin: usize,
+    state: String,
 }
 
 struct Asking {
@@ -370,6 +376,12 @@ impl Plugins {
         self.act(due.plugin, checked, character, moment);
     }
 
+    pub(crate) fn uncheck(&mut self) {
+        if let Some(Snapshot { plugin, state }) = self.before_check.take() {
+            self.installed[plugin].restore(&state);
+        }
+    }
+
     pub(crate) fn toggle_task(
         &mut self,
         due: &Due,
@@ -432,6 +444,11 @@ impl Plugins {
         };
         if let Some(storage) = &self.storage {
             installed.refresh(storage);
+        }
+        if let Trigger::Check(_) = trigger {
+            self.before_check = installed
+                .snapshot()
+                .map(|state| Snapshot { plugin, state });
         }
         let outcome = installed.act(trigger, question_shown, character, moment.local);
         self.copies.extend(outcome.copied);

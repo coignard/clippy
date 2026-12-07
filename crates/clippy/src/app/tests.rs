@@ -61,6 +61,10 @@ const TICKED: Checkbox = Checkbox {
     checked: true,
     pressed: false,
 };
+const PRESSED_TICKED: Checkbox = Checkbox {
+    checked: true,
+    pressed: true,
+};
 
 #[derive(Default, Serialize, Deserialize)]
 struct Note {
@@ -2037,6 +2041,32 @@ fn ticking_the_box_leaves_the_tasks_as_they_were() {
     assert!(celebrates(&app));
 }
 
+#[test]
+fn only_the_ticks_that_finished_the_errands_can_be_taken_back() {
+    let directory = TempDir::new().unwrap();
+    let (mut app, now) = with_errands(&directory);
+    click(&mut app, 1, now);
+    for undo in [0, 2] {
+        click(&mut app, 0, now);
+        assert_eq!(errands(&app), [(true, false); 3]);
+        for item in [1, 3] {
+            app.handle(Event::ControlPress { item }, now);
+            assert_eq!(errands(&app), [(true, false); 3]);
+            assert_eq!(buttons(&app), [("Tomorrow", false)]);
+            app.handle(Event::ControlRelease { inside: true }, now);
+            assert!(celebrates(&app));
+        }
+        app.handle(Event::ControlPress { item: undo }, now);
+        assert_eq!(errands(&app)[undo], (true, true));
+        app.handle(Event::ControlRelease { inside: true }, now);
+        assert_eq!(
+            errands(&app),
+            [(false, false), (true, false), (false, false)]
+        );
+        assert!(!celebrates(&app));
+    }
+}
+
 fn buttons(app: &App) -> Vec<(&str, bool)> {
     app.balloon(None).map_or_default(Content::buttons)
 }
@@ -2192,6 +2222,89 @@ fn dragging_off_the_box_takes_the_tick_back() {
     app.handle(Event::ControlRelease { inside: false }, now);
     assert_eq!(notice(&app), Some((STRETCH, UNTICKED)));
     assert!(!celebrates(&app));
+}
+
+fn congratulating(app: &App) -> bool {
+    app.character.is_performing() && celebrates(app) && !beckons(app)
+}
+
+#[test]
+fn unticking_the_box_during_the_congratulations_brings_the_reminder_back() {
+    let directory = TempDir::new().unwrap();
+    let day = Day::starting_at(9, 59);
+    let (mut app, now) = with_chores(&directory, &day);
+    let now = settle(&mut app, now, noticed);
+    click(&mut app, 0, now);
+    let now = settle(&mut app, now, congratulating);
+    app.handle(Event::ControlPress { item: 0 }, now);
+    assert_eq!(notice(&app), Some((STRETCH, PRESSED_TICKED)));
+    app.handle(Event::ControlRelease { inside: true }, now);
+    assert_eq!(notice(&app), Some((STRETCH, UNTICKED)));
+    assert!(!beckons(&app));
+    let done = settle(&mut app, now, |app| !celebrates(app));
+    assert!(done - now < QUICK);
+    assert_eq!(notice(&app), Some((STRETCH, UNTICKED)));
+    drop(app);
+    let (mut app, now) = with_chores(&directory, &day);
+    let now = settle(&mut app, now, noticed);
+    assert_eq!(now, day.at(10, 0));
+    assert_eq!(notice(&app), Some((STRETCH, UNTICKED)));
+}
+
+#[test]
+fn ticking_the_box_again_while_the_congratulations_wind_back_starts_them_over() {
+    let directory = TempDir::new().unwrap();
+    let day = Day::starting_at(9, 59);
+    let (mut app, now) = with_chores(&directory, &day);
+    let now = settle(&mut app, now, noticed);
+    click(&mut app, 0, now);
+    let now = settle(&mut app, now, congratulating);
+    click(&mut app, 0, now);
+    click(&mut app, 0, now);
+    assert_eq!(notice(&app), Some((STRETCH, TICKED)));
+    let now = settle(&mut app, now, quiet);
+    let now = settle(&mut app, now, noticed);
+    assert_eq!(now, day.at(10, 30));
+    assert_eq!(notice(&app), Some((WATER, UNTICKED)));
+}
+
+#[test]
+fn letting_go_of_the_ticked_box_elsewhere_or_too_late_keeps_the_tick() {
+    let directory = TempDir::new().unwrap();
+    let day = Day::starting_at(9, 59);
+    let (mut app, now) = with_chores(&directory, &day);
+    let now = settle(&mut app, now, noticed);
+    click(&mut app, 0, now);
+    app.handle(Event::ControlPress { item: 0 }, now);
+    app.handle(Event::ControlDrag { inside: false }, now);
+    assert_eq!(notice(&app), Some((STRETCH, TICKED)));
+    app.handle(Event::ControlRelease { inside: false }, now);
+    assert!(celebrates(&app));
+    app.handle(Event::ControlPress { item: 0 }, now);
+    let now = settle(&mut app, now, quiet);
+    app.handle(Event::ControlRelease { inside: true }, now);
+    assert!(quiet(&app));
+    let now = settle(&mut app, now, noticed);
+    assert_eq!(now, day.at(10, 30));
+    assert_eq!(notice(&app), Some((WATER, UNTICKED)));
+}
+
+#[test]
+fn a_new_day_keeps_the_tick_it_found_being_celebrated() {
+    let directory = TempDir::new().unwrap();
+    let day = Day::starting_at(23, 59);
+    let (mut app, _) = with_chores(&directory, &day);
+    let before_midnight = day.origin + Duration::from_secs(58);
+    app.handle(Event::Tick, before_midnight);
+    click(&mut app, 0, before_midnight);
+    let after_midnight = day.origin + Duration::from_secs(61);
+    app.handle(Event::Tick, after_midnight);
+    assert_eq!(notice(&app), Some((STRETCH, TICKED)));
+    click(&mut app, 0, after_midnight);
+    assert!(quiet(&app));
+    let saved = fs::read_to_string(directory.path().join("Chores.json")).unwrap();
+    let chores: Chores = serde_json::from_str(&saved).unwrap();
+    assert!(chores.done.contains(STRETCH));
 }
 
 #[test]
