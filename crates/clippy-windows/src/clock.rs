@@ -62,7 +62,7 @@ fn system_time_zone() -> TimeZone {
 fn windows_zone_name() -> Option<String> {
     let mut information = DYNAMIC_TIME_ZONE_INFORMATION::default();
     if unsafe { GetDynamicTimeZoneInformation(&raw mut information) } == TIME_ZONE_ID_INVALID
-        || information.DynamicDaylightTimeDisabled
+        || information.DynamicDaylightTimeDisabled != 0
     {
         return None;
     }
