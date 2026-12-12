@@ -100,6 +100,7 @@ impl Plugins {
     }
 
     pub(crate) fn begin_day(&mut self, now: DateTime) {
+        self.before_check = None;
         for installed in &mut self.installed {
             if let Some(storage) = &self.storage {
                 installed.refresh(storage);
@@ -446,9 +447,7 @@ impl Plugins {
             installed.refresh(storage);
         }
         if let Trigger::Check(_) = trigger {
-            self.before_check = installed
-                .snapshot()
-                .map(|state| Snapshot { plugin, state });
+            self.before_check = installed.snapshot().map(|state| Snapshot { plugin, state });
         }
         let outcome = installed.act(trigger, question_shown, character, moment.local);
         self.copies.extend(outcome.copied);
